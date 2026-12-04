@@ -6,6 +6,8 @@ import (
 	"github.com/pennsieve/pennsieve-agent/v2/pkg/shared"
 	models "github.com/pennsieve/pennsieve-go-core/pkg/models/workspaceManifest"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"os"
 	"path"
 	"path/filepath"
 	"testing"
@@ -83,4 +85,20 @@ func TestCompareManifest(t *testing.T) {
 
 	assert.Equal(t, 9, count, "Expect each case statement in switch to be called once.")
 
+}
+
+func TestCreateFolderManifestSkipsPartFiles(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"name.csv", "notes.part", "name.csv" + shared.PartSuffix} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("x"), 0644))
+	}
+
+	files, err := createFolderManifest(filepath.ToSlash(root))
+	require.NoError(t, err)
+
+	var names []string
+	for _, f := range files {
+		names = append(names, f.FileName)
+	}
+	assert.ElementsMatch(t, []string{"name.csv", "notes.part"}, names)
 }

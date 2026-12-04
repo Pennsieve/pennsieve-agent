@@ -197,7 +197,7 @@ func createFolderManifest(datasetRoot string) ([]folderFile, error) {
 		_, f := filepath.Split(p)
 		if f == ".pennsieve" {
 			return filepath.SkipDir
-		} else if stringInSlice(f, skipFiles) {
+		} else if stringInSlice(f, skipFiles) || strings.HasSuffix(f, shared.PartSuffix) {
 			return nil
 		}
 

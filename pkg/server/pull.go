@@ -72,7 +72,8 @@ func (s *agentServer) Pull(ctx context.Context, req *api.PullRequest) (*api.Simp
 				Target: func(f download.ManifestFile) string {
 					return locations[pullKey{f.NodeId, f.FileName}]
 				},
-				Done: pulled,
+				Done:           pulled,
+				AlwaysDownload: true,
 			}, nil)
 			logManifestResult(workspaceManifest.DatasetNodeId, res, err)
 		}
