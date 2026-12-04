@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -211,7 +212,7 @@ func (s *downloader) updateDownloadSubscribers(total int64, current int64, name 
 			Type: 4,
 			MessageData: &api.SubscribeResponse_DownloadStatus{
 				DownloadStatus: &api.SubscribeResponse_DownloadStatusResponse{
-					FileId:  name,
+					FileId:  strings.TrimSuffix(name, PartSuffix),
 					Total:   total,
 					Current: current,
 					Status:  status,

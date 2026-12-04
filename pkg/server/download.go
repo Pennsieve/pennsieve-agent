@@ -399,8 +399,8 @@ func logManifestResult(id string, res shared.ManifestResult, err error) {
 	if err != nil {
 		log.Errorf("Download of %s stopped: %v", id, err)
 	}
-	log.Infof("Download of %s: %d files downloaded, %d failed, %d skipped, %d blocked by the malware scan",
-		id, res.Downloaded, res.Failed, res.Skipped, res.Blocked)
+	log.Infof("Download of %s: %d files downloaded, %d already present, %d failed, %d skipped, %d blocked by the malware scan",
+		id, res.Downloaded, res.Present, res.Failed, res.Skipped, res.Blocked)
 	if msg := pendingMessage(res); msg != "" {
 		log.Warnf("Download of %s: %s", id, msg)
 	}

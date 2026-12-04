@@ -197,6 +197,7 @@ func TestSafeJoin(t *testing.T) {
 }
 
 func TestDownloadManifestCancelledMidFile(t *testing.T) {
+	shortTimeouts(t)
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -216,7 +217,7 @@ func TestDownloadManifestCancelledMidFile(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		for {
-			if b, err := os.ReadFile(target); err == nil && len(b) > 0 {
+			if b, err := os.ReadFile(target + PartSuffix); err == nil && len(b) > 0 {
 				cancel()
 				return
 			}
@@ -232,15 +233,16 @@ func TestDownloadManifestCancelledMidFile(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 1, res.Failed)
 	assert.NoFileExists(t, target, "a file the download didn't finish is removed")
+	assert.NoFileExists(t, target+PartSuffix)
 }
 
-// shortTimeouts makes hung servers fail fast for the test.
+// shortTimeouts makes retries and hung servers fast for the test.
 func shortTimeouts(t *testing.T) {
-	oldResponse, oldStall, oldClient := responseTimeout, stallTimeout, downloadClient
-	responseTimeout, stallTimeout = 200*time.Millisecond, 200*time.Millisecond
+	oldRetry, oldResponse, oldStall, oldClient := retryWait, responseTimeout, stallTimeout, downloadClient
+	retryWait, responseTimeout, stallTimeout = 10*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond
 	downloadClient = newDownloadClient()
 	t.Cleanup(func() {
-		responseTimeout, stallTimeout = oldResponse, oldStall
+		retryWait, responseTimeout, stallTimeout = oldRetry, oldResponse, oldStall
 		downloadClient.CloseIdleConnections()
 		downloadClient = oldClient
 	})
@@ -276,6 +278,38 @@ func downloadInto(ctx context.Context, d downloader, root string, done func()) (
 	}, nil)
 }
 
+func TestDownloadManifestRetries(t *testing.T) {
+	shortTimeouts(t)
+	tests := []struct {
+		name           string
+		status         int
+		failures       int
+		wantRequests   int32
+		wantDownloaded int
+	}{
+		{"500 once, then ok", 500, 1, 2, 1},
+		{"500 always", 500, 100, 5, 0},
+		{"404 is final", 404, 100, 1, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var requests atomic.Int32
+			s3 := startServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if int(requests.Add(1)) <= tt.failures {
+					w.WriteHeader(tt.status)
+					return
+				}
+				fmt.Fprint(w, "data")
+			})
+			res, err := downloadInto(context.Background(), manifestOf(t, s3, 4, "a.csv"), t.TempDir(), func() {})
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantRequests, requests.Load())
+			assert.Equal(t, tt.wantDownloaded, res.Downloaded)
+			assert.Equal(t, 1-tt.wantDownloaded, res.Failed)
+		})
+	}
+}
+
 func TestDownloadManifestHungServer(t *testing.T) {
 	shortTimeouts(t)
 	tests := []struct {
@@ -308,7 +342,7 @@ func TestDownloadManifestHungServer(t *testing.T) {
 			res, err := downloadInto(ctx, manifestOf(t, startServer(t, tt.handler), 100, "a.csv"), root, func() {})
 			require.NoError(t, err)
 			assert.Equal(t, 1, res.Failed)
-			assert.NoFileExists(t, filepath.Join(root, "a.csv"))
+			assert.NoFileExists(t, filepath.Join(root, "a.csv"+PartSuffix))
 		})
 	}
 }
@@ -349,6 +383,93 @@ func TestDownloadManifestReusesConnections(t *testing.T) {
 			assert.Equal(t, tt.wantDownloaded, res.Downloaded)
 			assert.Equal(t, tt.wantFailed, res.Failed)
 			assert.LessOrEqual(t, conns.Load(), int32(10))
+		})
+	}
+}
+
+func TestDownloadManifestAlwaysDownload(t *testing.T) {
+	s3 := startServer(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data")
+	})
+	root := t.TempDir()
+	target := filepath.Join(root, "a.csv")
+	require.NoError(t, os.WriteFile(target, []byte("keep"), 0644))
+
+	var dones atomic.Int32
+	d := manifestOf(t, s3, 4, "a.csv")
+	res, err := d.DownloadManifest(context.Background(), ManifestDownload{
+		DatasetId:      "N:dataset:1",
+		Target:         func(f download.ManifestFile) string { return filepath.Join(root, f.FileName) },
+		Done:           func(download.ManifestFile, string) { dones.Add(1) },
+		AlwaysDownload: true,
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Downloaded)
+	assert.Equal(t, int32(1), dones.Load())
+	b, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, "data", string(b))
+}
+
+func TestDownloadManifestSkipsFilesAlreadyDownloaded(t *testing.T) {
+	tests := []struct {
+		name        string
+		existing    string
+		wantPresent int
+		wantContent string
+	}{
+		{"same size is kept", "keep", 1, "keep"},
+		{"other size is downloaded again", "xx", 0, "data"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var requests, dones atomic.Int32
+			s3 := startServer(t, func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				fmt.Fprint(w, "data")
+			})
+			root := t.TempDir()
+			target := filepath.Join(root, "a.csv")
+			require.NoError(t, os.WriteFile(target, []byte(tt.existing), 0644))
+
+			res, err := downloadInto(context.Background(), manifestOf(t, s3, 4, "a.csv"), root, func() { dones.Add(1) })
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantPresent, res.Present)
+			assert.Equal(t, 1-tt.wantPresent, res.Downloaded)
+			assert.Equal(t, int32(1-tt.wantPresent), requests.Load())
+			assert.Equal(t, int32(1-tt.wantPresent), dones.Load())
+			b, err := os.ReadFile(target)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantContent, string(b))
+		})
+	}
+}
+
+func TestDownloadManifestFailureKeepsExistingFile(t *testing.T) {
+	shortTimeouts(t)
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{"refused", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(404) }},
+		{"body cut short", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			fmt.Fprint(w, "abc")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			target := filepath.Join(root, "a.csv")
+			require.NoError(t, os.WriteFile(target, []byte("old"), 0644))
+
+			res, err := downloadInto(context.Background(), manifestOf(t, startServer(t, tt.handler), 4, "a.csv"), root, func() {})
+			require.NoError(t, err)
+			assert.Equal(t, 1, res.Failed)
+			b, err := os.ReadFile(target)
+			require.NoError(t, err)
+			assert.Equal(t, "old", string(b))
+			assert.NoFileExists(t, target+PartSuffix)
 		})
 	}
 }

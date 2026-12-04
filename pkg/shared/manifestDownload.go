@@ -4,15 +4,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/pennsieve/pennsieve-go/pkg/pennsieve"
 	"github.com/pennsieve/pennsieve-go/pkg/pennsieve/models/download"
 	log "github.com/sirupsen/logrus"
 )
+
+// retryWait is the wait before the first retry; it doubles each time.
+var retryWait = time.Second
+
+const maxAttempts = 5
+
+// PartSuffix marks an unfinished download.
+const PartSuffix = ".pennsieve-part"
 
 // MaxManifestNodeIds is the most nodeIds download-service takes in one
 // manifest request.
@@ -30,6 +41,8 @@ type ManifestDownload struct {
 	Done func(f download.ManifestFile, target string)
 	// Workers download a page's files in parallel (default 5).
 	Workers int
+	// AlwaysDownload is set by pull: its targets are placeholders, not earlier downloads.
+	AlwaysDownload bool
 }
 
 // ManifestResult counts what a manifest download did.
@@ -37,6 +50,8 @@ type ManifestResult struct {
 	Downloaded int
 	Failed     int
 	Skipped    int
+	// Present files were skipped because they were already downloaded.
+	Present int
 	// Blocked files didn't pass the malware scan and aren't served.
 	Blocked int
 	// Pending files are still being scanned for malware: they aren't served
@@ -85,16 +100,25 @@ func (s *downloader) downloadPage(ctx context.Context, d ManifestDownload, files
 			mu.Unlock()
 			return
 		}
-		err := downloadTo(target, func() error { return s.downloadOrResign(ctx, d.DatasetId, f, target) })
-		if err == nil && d.Done != nil {
+		size := f.Size
+		if d.AlwaysDownload {
+			size = -1 // matches no file, so the present check never skips
+		}
+		present, err := downloadTo(ctx, target, size, func(path string) error {
+			return s.downloadOrResign(ctx, d.DatasetId, f, path)
+		})
+		if err == nil && !present && d.Done != nil {
 			d.Done(f, target)
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if err != nil {
+		switch {
+		case err != nil:
 			log.Errorf("Download of %s failed: %v", target, err)
 			res.Failed++
-		} else {
+		case present:
+			res.Present++
+		default:
 			res.Downloaded++
 		}
 	})
@@ -127,23 +151,71 @@ func inParallel[T any](ctx context.Context, workers int, items []T, fn func(T)) 
 	wg.Wait()
 }
 
-// downloadTo makes target's folder and runs fetch. A file fetch created and
-// couldn't finish is removed, so a cancelled download leaves only whole
-// files.
-func downloadTo(target string, fetch func() error) error {
+// downloadTo downloads into target through a temp file, retrying
+// failures, so target only ever holds a whole file. A target that already
+// has the expected size is left alone (present).
+func downloadTo(ctx context.Context, target string, size int64, fetch func(path string) error) (bool, error) {
+	if info, err := os.Stat(target); err == nil && !info.IsDir() && info.Size() == size {
+		return true, nil
+	}
 	if err := os.MkdirAll(filepath.Dir(target), os.ModePerm); err != nil {
-		return err
+		return false, err
 	}
-	_, statErr := os.Stat(target)
-	err := fetch()
-	if err != nil && os.IsNotExist(statErr) {
-		os.Remove(target)
+
+	part := target + PartSuffix
+	defer os.Remove(part)
+	wait := retryWait
+	for attempt := 1; ; attempt++ {
+		err := fetch(part)
+		if err == nil {
+			return false, os.Rename(part, target)
+		}
+		if attempt == maxAttempts || !retryable(ctx, err) {
+			return false, err
+		}
+		log.Warnf("Download of %s failed (attempt %d), retrying: %v", target, attempt, err)
+		if err := sleep(ctx, wait); err != nil {
+			return false, err
+		}
+		wait *= 2
 	}
-	return err
 }
 
-func (s *downloader) downloadOrResign(ctx context.Context, datasetId string, f download.ManifestFile, target string) error {
-	_, err := s.DownloadFileFromPresignedUrl(ctx, f.URL, target, f.NodeId)
+// retryable is false when the caller cancelled, a local file failed (such as
+// a full disk), or the server refused the request in a way asking again won't
+// change.
+func retryable(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.As(err, new(*fs.PathError)) {
+		return false
+	}
+	var status *StatusError
+	var httpErr *pennsieve.HTTPError
+	code := 0
+	switch {
+	case errors.As(err, &status):
+		code = status.StatusCode
+	case errors.As(err, &httpErr):
+		code = httpErr.StatusCode
+	}
+	if code == http.StatusRequestTimeout || code == http.StatusTooManyRequests {
+		return true
+	}
+	return code < 400 || code >= 500
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func (s *downloader) downloadOrResign(ctx context.Context, datasetId string, f download.ManifestFile, path string) error {
+	_, err := s.DownloadFileFromPresignedUrl(ctx, f.URL, path, f.NodeId)
 	var status *StatusError
 	if !errors.As(err, &status) || status.StatusCode != http.StatusForbidden {
 		return err
@@ -159,7 +231,7 @@ func (s *downloader) downloadOrResign(ctx context.Context, datasetId string, f d
 	}
 	for _, again := range page.Data {
 		if again.NodeId == f.NodeId {
-			_, err = s.DownloadFileFromPresignedUrl(ctx, again.URL, target, f.NodeId)
+			_, err = s.DownloadFileFromPresignedUrl(ctx, again.URL, path, f.NodeId)
 			return err
 		}
 	}

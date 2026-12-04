@@ -75,6 +75,7 @@ func publicServer(t *testing.T) (*httptest.Server, *[]download.PublicManifestReq
 }
 
 func TestDownloadPublicManifest(t *testing.T) {
+	shortTimeouts(t)
 	srv, requests := publicServer(t)
 	defer srv.Close()
 	d := testDownloader(srv)

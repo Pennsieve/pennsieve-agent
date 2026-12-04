@@ -69,18 +69,21 @@ func (s *downloader) downloadPublicPage(ctx context.Context, d PublicManifestDow
 			mu.Unlock()
 			return
 		}
-		err := downloadTo(target, func() error {
-			if err := s.downloadPublicOrResign(ctx, page.Header, f, target); err != nil {
+		present, err := downloadTo(ctx, target, f.Size, func(path string) error {
+			if err := s.downloadPublicOrResign(ctx, page.Header, f, path); err != nil {
 				return err
 			}
-			return verifySHA256(target, f.SHA256)
+			return verifySHA256(path, f.SHA256)
 		})
 		mu.Lock()
 		defer mu.Unlock()
-		if err != nil {
+		switch {
+		case err != nil:
 			log.Errorf("Download of %s failed: %v", target, err)
 			res.Failed++
-		} else {
+		case present:
+			res.Present++
+		default:
 			res.Downloaded++
 		}
 	})
@@ -89,28 +92,28 @@ func (s *downloader) downloadPublicPage(ctx context.Context, d PublicManifestDow
 // downloadPublicOrResign downloads a published file, signing it again if
 // its link expired before its turn. The new link is for the same version
 // (the header's, also when the request asked for the latest) and path.
-func (s *downloader) downloadPublicOrResign(ctx context.Context, header download.PublicManifestHeader, f download.PublicManifestFile, target string) error {
+func (s *downloader) downloadPublicOrResign(ctx context.Context, header download.PublicManifestHeader, f download.PublicManifestFile, path string) error {
 	id := publicFileId(header, f)
-	_, err := s.DownloadFileFromPresignedUrl(ctx, f.URL, target, id)
+	_, err := s.DownloadFileFromPresignedUrl(ctx, f.URL, path, id)
 	var status *StatusError
 	if !errors.As(err, &status) || status.StatusCode != http.StatusForbidden {
 		return err
 	}
 
-	path := strings.Join(append(slices.Clone(f.Path), f.FileName), "/")
+	name := strings.Join(append(slices.Clone(f.Path), f.FileName), "/")
 	page, err := s.pennsieveClient.Download.GetPublicManifestPage(ctx, download.PublicManifestRequest{
-		DatasetId: header.DatasetId, Version: header.Version, Paths: []string{path},
+		DatasetId: header.DatasetId, Version: header.Version, Paths: []string{name},
 	})
 	if err != nil {
 		return err
 	}
 	for _, again := range page.Data {
 		if again.FileName == f.FileName && slices.Equal(again.Path, f.Path) {
-			_, err = s.DownloadFileFromPresignedUrl(ctx, again.URL, target, id)
+			_, err = s.DownloadFileFromPresignedUrl(ctx, again.URL, path, id)
 			return err
 		}
 	}
-	return fmt.Errorf("%s is no longer in version %d", path, header.Version)
+	return fmt.Errorf("%s is no longer in version %d", name, header.Version)
 }
 
 // publicFileId names a published file's download (for cancelling it):
