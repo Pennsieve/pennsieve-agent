@@ -61,7 +61,7 @@ func (s *downloader) DownloadPublicManifest(ctx context.Context, d PublicManifes
 
 func (s *downloader) downloadPublicPage(ctx context.Context, d PublicManifestDownload, page *download.PublicManifestPage, res *ManifestResult) {
 	var mu sync.Mutex
-	inParallel(ctx, d.Workers, page.Data, func(f download.PublicManifestFile) {
+	panicked := inParallel(ctx, d.Workers, page.Data, func(f download.PublicManifestFile) {
 		target := d.Target(f)
 		if target == "" {
 			mu.Lock()
@@ -87,6 +87,7 @@ func (s *downloader) downloadPublicPage(ctx context.Context, d PublicManifestDow
 			res.Downloaded++
 		}
 	})
+	res.Failed += panicked
 }
 
 // downloadPublicOrResign downloads a published file, signing it again if

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pennsieve/pennsieve-go/pkg/pennsieve"
@@ -92,7 +93,7 @@ func (s *downloader) DownloadManifest(ctx context.Context, d ManifestDownload, f
 
 func (s *downloader) downloadPage(ctx context.Context, d ManifestDownload, files []download.ManifestFile, res *ManifestResult) {
 	var mu sync.Mutex
-	inParallel(ctx, d.Workers, files, func(f download.ManifestFile) {
+	panicked := inParallel(ctx, d.Workers, files, func(f download.ManifestFile) {
 		target := d.Target(f)
 		if target == "" {
 			mu.Lock()
@@ -122,22 +123,27 @@ func (s *downloader) downloadPage(ctx context.Context, d ManifestDownload, files
 			res.Downloaded++
 		}
 	})
+	res.Failed += panicked
 }
 
 // inParallel runs fn on items with workers goroutines (default 5), and
-// stops handing out items once ctx is done.
-func inParallel[T any](ctx context.Context, workers int, items []T, fn func(T)) {
+// stops handing out items once ctx is done. It returns how many items
+// panicked.
+func inParallel[T any](ctx context.Context, workers int, items []T, fn func(T)) int {
 	if workers <= 0 {
 		workers = 5
 	}
 	jobs := make(chan T)
 	var wg sync.WaitGroup
+	var panicked atomic.Int32
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for item := range jobs {
-				fn(item)
+				if runSafely(fn, item) {
+					panicked.Add(1)
+				}
 			}
 		}()
 	}
@@ -149,6 +155,19 @@ func inParallel[T any](ctx context.Context, workers int, items []T, fn func(T)) 
 	}
 	close(jobs)
 	wg.Wait()
+	return int(panicked.Load())
+}
+
+// runSafely runs fn so one panicking file doesn't stop the whole download.
+func runSafely[T any](fn func(T), item T) (panicked bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Errorf("Download worker panicked: %v", r)
+			panicked = true
+		}
+	}()
+	fn(item)
+	return false
 }
 
 // downloadTo downloads into target through a temp file, retrying

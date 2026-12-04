@@ -411,6 +411,26 @@ func TestDownloadManifestAlwaysDownload(t *testing.T) {
 	assert.Equal(t, "data", string(b))
 }
 
+func TestDownloadManifestPanicCountsAsFailed(t *testing.T) {
+	s3 := startServer(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data")
+	})
+	root := t.TempDir()
+	d := manifestOf(t, s3, 4, "a.csv", "boom.csv", "c.csv")
+	res, err := d.DownloadManifest(context.Background(), ManifestDownload{
+		DatasetId: "N:dataset:1",
+		Target: func(f download.ManifestFile) string {
+			if f.FileName == "boom.csv" {
+				panic("bad file")
+			}
+			return filepath.Join(root, f.FileName)
+		},
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Failed)
+	assert.Equal(t, 2, res.Downloaded)
+}
+
 func TestDownloadManifestSkipsFilesAlreadyDownloaded(t *testing.T) {
 	tests := []struct {
 		name        string
