@@ -2,6 +2,7 @@ package shared
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	api "github.com/pennsieve/pennsieve-agent/v2/api/v1"
 	"github.com/pennsieve/pennsieve-go/pkg/pennsieve"
@@ -14,11 +15,6 @@ import (
 	"sync"
 	"time"
 )
-
-type downloadSession struct {
-	id        string
-	cancelFnc context.CancelFunc
-}
 
 type Downloader interface {
 	DownloadFileFromPresignedUrl(
@@ -39,14 +35,46 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("download refused: HTTP %d", e.StatusCode)
 }
 
+var (
+	// How long to wait for response headers, and for the next bytes of a body.
+	responseTimeout = 60 * time.Second
+	stallTimeout    = 60 * time.Second
+)
+
+// downloadClient has no overall timeout because files can be large.
+var downloadClient = newDownloadClient()
+
+func newDownloadClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// Above the 5 workers, so connections are reused.
+	transport.MaxIdleConnsPerHost = 16
+	transport.ResponseHeaderTimeout = responseTimeout
+	return &http.Client{Transport: transport}
+}
+
+var errStalled = errors.New("no data received for too long")
+
+// stallReader runs timer only while blocked in a body read, so a body that
+// stops sending bytes gets cancelled when the timer fires.
+type stallReader struct {
+	r     io.Reader
+	timer *time.Timer
+}
+
+func (sr *stallReader) Read(p []byte) (int, error) {
+	sr.timer.Reset(stallTimeout)
+	n, err := sr.r.Read(p)
+	sr.timer.Stop()
+	return n, err
+}
+
 type Subscriber interface {
 	GetSubscribers() sync.Map
 }
 
 type downloader struct {
-	server             Subscriber
-	pennsieveClient    *pennsieve.Client
-	downloadCancelFncs sync.Map // downloadCancelFncs is a map that holds cancel functions for download routines.
+	server          Subscriber
+	pennsieveClient *pennsieve.Client
 }
 
 func NewDownloader(s Subscriber, client *pennsieve.Client) downloader {
@@ -73,54 +101,15 @@ func (pr *ProgressReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (s *downloader) CancelDownload(ctx context.Context, req *api.CancelDownloadRequest) (*api.SimpleStatusResponse, error) {
-	cancelCount := 0
-	s.downloadCancelFncs.Range(func(k, v interface{}) bool {
-
-		session := v.(downloadSession)
-		if !req.CancelAll {
-
-			// Only cancel if the package_id matches requested id
-			if req.Id != nil {
-				if session.id == *req.Id {
-					session.cancelFnc()
-					s.sendCancelSubscribers(fmt.Sprintf("Cancelling all downloads."))
-					cancelCount += 1
-					return false
-				}
-			}
-
-		} else {
-			// Cancel all upload sessions.
-			session.cancelFnc()
-			s.sendCancelSubscribers(fmt.Sprintf("Cancelling download package: %s", session.id))
-			cancelCount += 1
-		}
-
-		return true
-	})
-
-	return &api.SimpleStatusResponse{
-		Status: fmt.Sprintf("Succesfully cancelled %d download sessions", cancelCount)}, nil
-}
-
 // downloadFileFromPresignedUrl downloads a file from a presigned URL
 //
 //	downloadId is a unique id that is associated with the download (i.e. packageId, or manifestId)
 //	targetLocation is the absolute path and file-name where the downloaded content is stored
 func (s *downloader) DownloadFileFromPresignedUrl(ctx context.Context, url string, targetLocation string, downloadId string) (uint32, error) {
 
-	start := time.Now().UnixMilli()
-
-	// Cancelled with ctx: the caller's download, or CancelDownload.
-	ctx, cancelFnc := context.WithCancel(ctx)
-	defer cancelFnc()
-	session := downloadSession{
-		id:        downloadId,
-		cancelFnc: cancelFnc,
-	}
-
-	s.downloadCancelFncs.Store(downloadId, session)
+	// Cancelled with ctx, or by the stall timer below.
+	ctx, cancelFnc := context.WithCancelCause(ctx)
+	defer cancelFnc(nil)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return 0, err
@@ -129,7 +118,7 @@ func (s *downloader) DownloadFileFromPresignedUrl(ctx context.Context, url strin
 	// Not the URL: it carries a signature.
 	log.Infof("Downloading %s", targetLocation)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := downloadClient.Do(req)
 	if err != nil {
 		return 0, err
 	}
@@ -140,9 +129,13 @@ func (s *downloader) DownloadFileFromPresignedUrl(ctx context.Context, url strin
 		}
 	}(resp.Body)
 
+	stall := time.AfterFunc(stallTimeout, func() { cancelFnc(errStalled) })
+	defer stall.Stop()
+
 	if resp.StatusCode != http.StatusOK {
 		log.Infof("Error while downloading: %v", resp.StatusCode)
-		fmt.Println(" - Download cancelled")
+		// Read the error body so the connection can be reused.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return 0, &StatusError{StatusCode: resp.StatusCode}
 	}
 
@@ -158,7 +151,7 @@ func (s *downloader) DownloadFileFromPresignedUrl(ctx context.Context, url strin
 	}(f)
 
 	progressReader := &ProgressReader{
-		Reader: resp.Body,
+		Reader: &stallReader{r: resp.Body, timer: stall},
 		Size:   resp.ContentLength,
 		s:      s,
 		Name:   targetLocation,
@@ -166,8 +159,10 @@ func (s *downloader) DownloadFileFromPresignedUrl(ctx context.Context, url strin
 	}
 
 	if _, err = io.Copy(f, progressReader); err != nil {
+		if context.Cause(ctx) == errStalled {
+			err = errStalled
+		}
 		log.Infof("Error while downloading: %v", err)
-		fmt.Println(" - Download cancelled")
 
 		// Repopulate dummy file with the packageID
 		f, openErr := os.OpenFile(targetLocation, os.O_TRUNC|os.O_WRONLY, 0644)
@@ -187,9 +182,6 @@ func (s *downloader) DownloadFileFromPresignedUrl(ctx context.Context, url strin
 	}
 
 	s.updateDownloadSubscribers(resp.ContentLength, resp.ContentLength, targetLocation, api.SubscribeResponse_DownloadStatusResponse_COMPLETE)
-
-	fmt.Println(" - Download completed!")
-	fmt.Printf("Took: %.2fs\n", float64(time.Now().UnixMilli()-start)/1000)
 
 	return progressReader.crc32, nil
 
@@ -226,50 +218,6 @@ func (s *downloader) updateDownloadSubscribers(total int64, current int64, name 
 				}},
 		}); err != nil {
 
-			select {
-			case sub.Finished <- true:
-				log.Info(fmt.Sprintf("Unsubscribed client: %d", id))
-			default:
-				log.Warn(fmt.Sprintf("Failed to send data to client: %v", err))
-				// Default case is to avoid blocking in case client has already unsubscribed
-			}
-			// In case of error the client would re-subscribe so close the subscriber stream
-			unsubscribe = append(unsubscribe, id)
-		}
-		return true
-	})
-
-	// Unsubscribe erroneous client streams
-	for _, id := range unsubscribe {
-		subscribers := s.server.GetSubscribers()
-		subscribers.Delete(id)
-	}
-}
-
-// sendCancelSubscribers Send Cancel Message to subscribers
-func (s *downloader) sendCancelSubscribers(message string) {
-	// A list of clients to unsubscribe in case of error
-	var unsubscribe []int32
-
-	// Iterate over all subscribers and send data to each client
-	subscribers := s.server.GetSubscribers()
-	subscribers.Range(func(k, v interface{}) bool {
-		id, ok := k.(int32)
-		if !ok {
-			log.Error(fmt.Sprintf("Failed to cast subscriber key: %T", k))
-			return false
-		}
-		sub, ok := v.(Sub)
-		if !ok {
-			log.Error(fmt.Sprintf("Failed to cast subscriber value: %T", v))
-			return false
-		}
-		// Send data over the gRPC stream to the client
-		if err := sub.Stream.Send(&api.SubscribeResponse{
-			Type: api.SubscribeResponse_DOWNLOAD_CANCEL,
-			MessageData: &api.SubscribeResponse_EventInfo{
-				EventInfo: &api.SubscribeResponse_EventResponse{Details: message}},
-		}); err != nil {
 			select {
 			case sub.Finished <- true:
 				log.Info(fmt.Sprintf("Unsubscribed client: %d", id))
