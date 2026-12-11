@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	api "github.com/pennsieve/pennsieve-agent/v2/api/v1"
 	"github.com/pennsieve/pennsieve-agent/v2/pkg/models"
@@ -136,8 +137,12 @@ func (s *agentServer) ResetCache(ctx context.Context, req *api.ResetCacheRequest
 
 	log.Info(fmt.Sprintf("%v - %s", resetAll, packageId))
 
+	// Reset both caches and report every failure.
 	tsService := s.TimeseriesService()
-	err := tsService.ResetCache(ctx, packageId, resetAll)
+	err := errors.Join(
+		tsService.ResetCache(ctx, packageId, resetAll),
+		s.TimeseriesZarrService().ResetCache(ctx, packageId, resetAll),
+	)
 	if err != nil {
 		log.Error("ResetCache err: ", err)
 		return nil, err
