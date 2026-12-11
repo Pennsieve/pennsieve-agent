@@ -80,6 +80,8 @@ github.com/inconshreveable/mousetrap v1.1.0 h1:wN+x4NVGpMsO7ErUn/mUI3vEoE6Jt13X2
 github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLfsEA9PFc4w1p2J65bw=
 github.com/jedib0t/go-pretty/v6 v6.5.9 h1:ACteMBRrrmm1gMsXe9PSTOClQ63IXDUt03H5U+UV8OU=
 github.com/jedib0t/go-pretty/v6 v6.5.9/go.mod h1:zbn98qrYlh95FIhwwsbIip0LYpwSG8SUOScs+v9/t0E=
+github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXlrwSs=
+github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/kr/pretty v0.3.1 h1:flRD4NNwYAUpkphVc1HcthR4KEIFJ65n8Mw5qdRn3LE=
 github.com/kr/pretty v0.3.1/go.mod h1:hoEshYVHaxMs3cyo3Yncou5ZscifuDolrwPKZanG3xk=
 github.com/kr/text v0.2.0 h1:5Nx0Ya0ZqY2ygV366QzturHI13Jq95ApcVaJBhpS+AY=
@@ -96,10 +98,12 @@ github.com/mitchellh/mapstructure v1.5.0 h1:jeMsZIYE/09sWLaz43PL7Gy6RuMjD2eJVyua
 github.com/mitchellh/mapstructure v1.5.0/go.mod h1:bFUtVrKA4DC2yAKiSyO/QUcy7e+RRV2QTWOzhPopBRo=
 github.com/pelletier/go-toml/v2 v2.2.2 h1:aYUidT7k73Pcl9nb2gScu7NSrKCSHIDE89b3+6Wq+LM=
 github.com/pelletier/go-toml/v2 v2.2.2/go.mod h1:1t835xjRzz80PqgE6HHgN2JOsmgYu/h4qDAS4n929Rs=
-github.com/pennsieve/pennsieve-go v1.9.2 h1:BRXlDuIDl9JlkG8FMRzD00DRZ5CmbGCPvbyHq9oKSFc=
-github.com/pennsieve/pennsieve-go v1.9.2/go.mod h1:BxWfnVyJ/6a4gUAB2NibgBpvmcEc50R7PeUX/sJfwQE=
-github.com/pennsieve/pennsieve-go-core v1.18.0 h1:Bjh3YeCi59fwAGM/uAFjznWbtPtqN6sg67s3qiV2CpA=
-github.com/pennsieve/pennsieve-go-core v1.18.0/go.mod h1:CmufE7ldm2RcRX4+HA9M43SAzutjdgwwbh2RXkeJ4oU=
+github.com/pennsieve/pennsieve-go v1.11.0 h1:wo7lFg1fqRyoFwLWfcm+dzrCx6MRQvWDI0rSsGF7JXI=
+github.com/pennsieve/pennsieve-go v1.11.0/go.mod h1:WHd8WX2/B9VXcdmyTg49vXm8SZFa62cwitEnjKGjEUA=
+github.com/pennsieve/pennsieve-go-core v1.21.0 h1:PMMQgDnt/pj+TaJ8ouZBqYMnZ9PqBkZXah3Bai+MWnU=
+github.com/pennsieve/pennsieve-go-core v1.21.0/go.mod h1:CmufE7ldm2RcRX4+HA9M43SAzutjdgwwbh2RXkeJ4oU=
+github.com/pennsieve/timeseries-zarr-go v0.1.0 h1:w7PsygDfsPhEufCparHCZoht/THRrM+qeKVCc/6878I=
+github.com/pennsieve/timeseries-zarr-go v0.1.0/go.mod h1:faz5zdTAZwFqRchUg9mmBbLuo07MdZmoGuWMRbKlAnY=
 github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=

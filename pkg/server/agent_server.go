@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 
 	pb "github.com/pennsieve/pennsieve-agent/v2/api/v1"
@@ -38,6 +40,8 @@ type DependencyContainer interface {
 	SqliteDB() *sql.DB
 	TimeseriesStore() store.TimeseriesStore
 	TimeseriesService() service.TimeseriesService
+	TimeseriesZarrStore() store.TimeseriesZarrStore
+	TimeseriesZarrService() service.TimeseriesZarrService
 	PennsieveClient() (*pennsieve.Client, error)
 	UserSettingsStore() store.UserSettingsStore
 	UserInfoStore() store.UserInfoStore
@@ -59,15 +63,17 @@ type agentServer struct {
 	client     *pennsieve.Client
 	sqliteDB   *sql.DB
 
-	timeseriesStore   store.TimeseriesStore
-	userInfoStore     store.UserInfoStore
-	userSettingsStore store.UserSettingsStore
-	manifestStore     store.ManifestStore
-	manifestFileStore store.ManifestFileStore
+	timeseriesStore     store.TimeseriesStore
+	timeseriesZarrStore store.TimeseriesZarrStore
+	userInfoStore       store.UserInfoStore
+	userSettingsStore   store.UserSettingsStore
+	manifestStore       store.ManifestStore
+	manifestFileStore   store.ManifestFileStore
 
-	manifest          manifestService
-	user              *service.UserService
-	timeseriesService service.TimeseriesService
+	manifest              manifestService
+	user                  *service.UserService
+	timeseriesService     service.TimeseriesService
+	timeseriesZarrService service.TimeseriesZarrService
 
 	getManifestParamsOverride func() (store.ManifestParams, error)
 	uploadManifestOverride    func(context.Context, *pb.UploadManifestRequest) (*pb.SimpleStatusResponse, error)
@@ -118,6 +124,12 @@ func (s *agentServer) TimeseriesStore() store.TimeseriesStore {
 		s.timeseriesStore = store.NewTimeseriesStore(s.SqliteDB())
 	}
 	return s.timeseriesStore
+}
+func (s *agentServer) TimeseriesZarrStore() store.TimeseriesZarrStore {
+	if s.timeseriesZarrStore == nil {
+		s.timeseriesZarrStore = store.NewTimeseriesZarrStore(s.SqliteDB())
+	}
+	return s.timeseriesZarrStore
 }
 func (s *agentServer) PennsieveClient() (*pennsieve.Client, error) {
 	if s.client == nil {
@@ -190,6 +202,43 @@ func (s *agentServer) TimeseriesService() service.TimeseriesService {
 	}
 
 	return s.timeseriesService
+}
+
+func (s *agentServer) TimeseriesZarrService() service.TimeseriesZarrService {
+	if s.timeseriesZarrService == nil {
+		// A package service that is nil makes every package legacy.
+		var pkgs pennsieve.PackageService
+		client, err := s.PennsieveClient()
+		if err != nil {
+			log.Error(err)
+		} else if client != nil {
+			pkgs = client.Package
+		}
+
+		s.timeseriesZarrService = service.NewTimeseriesZarrService(
+			s.TimeseriesZarrStore(),
+			pkgs,
+			timeseriesZarrCacheRoot(),
+		)
+	}
+
+	return s.timeseriesZarrService
+}
+
+// timeseriesZarrCacheRoot returns ~/.pennsieve/timeseries-zarr and makes
+// sure it exists.
+func timeseriesZarrCacheRoot() string {
+	homedir, err := os.UserHomeDir()
+	if err != nil {
+		// Never fall back to a path below the working directory.
+		log.Error(err)
+		homedir = os.TempDir()
+	}
+	root := filepath.Join(homedir, ".pennsieve", "timeseries-zarr")
+	if err := os.MkdirAll(root, os.ModePerm); err != nil {
+		log.Error(err)
+	}
+	return root
 }
 
 // messageSubscribers sends a string message to all grpc-update subscribers and the log
