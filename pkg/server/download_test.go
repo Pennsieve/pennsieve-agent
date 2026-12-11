@@ -47,6 +47,13 @@ func TestCancelDownload(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Cancelled 1 download.", resp.Status)
 	stops(t, ds1)
+	// A download leaves the map just after it stops; wait for that, so
+	// that cancelling all does not count it again.
+	require.Eventually(t, func() bool {
+		resp, err := s.CancelDownload(context.Background(),
+			&api.CancelDownloadRequest{Id: &id})
+		return err == nil && resp.Status == "No download to cancel."
+	}, time.Second, time.Millisecond)
 	select {
 	case <-ds2:
 		t.Fatal("another dataset's download was cancelled")
