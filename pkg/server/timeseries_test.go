@@ -10,9 +10,11 @@ import (
 
 // useTempHome points the home directory at a temp dir, so that the caches
 // of the server never touch the real one. It returns the zarr cache root.
+// os.UserHomeDir reads USERPROFILE on Windows and HOME elsewhere.
 func (s *GRPCTestSuite) useTempHome() string {
 	home := s.T().TempDir()
 	s.T().Setenv("HOME", home)
+	s.T().Setenv("USERPROFILE", home)
 	return filepath.Join(home, ".pennsieve", "timeseries-zarr")
 }
 
