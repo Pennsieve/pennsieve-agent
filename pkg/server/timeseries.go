@@ -6,14 +6,55 @@ import (
 	"fmt"
 	api "github.com/pennsieve/pennsieve-agent/v2/api/v1"
 	"github.com/pennsieve/pennsieve-agent/v2/pkg/models"
+	"github.com/pennsieve/pennsieve-agent/v2/pkg/service"
 	log "github.com/sirupsen/logrus"
+	"google.golang.org/grpc/status"
 	"slices"
 	"sync"
 )
 
+const (
+	// timeseriesSourceLegacy and timeseriesSourceZarr are the values of
+	// GetTimeseriesChannelsResponse.source.
+	timeseriesSourceLegacy = "timeseries"
+	timeseriesSourceZarr   = "timeseries-zarr"
+)
+
+// resolveZarrAsset returns the timeseries-zarr asset of the package, or nil
+// when the package is served from the legacy time series API. An error is a
+// gRPC status.
+func (s *agentServer) resolveZarrAsset(ctx context.Context,
+	datasetID, packageID string, refresh bool) (*service.ZarrAsset, error) {
+	asset, err := s.TimeseriesZarrService().Resolve(ctx, datasetID,
+		packageID, refresh)
+	if err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	return asset, nil
+}
+
 func (s *agentServer) GetTimeseriesChannels(ctx context.Context, req *api.GetTimeseriesChannelsRequest) (*api.GetTimeseriesChannelsResponse, error) {
 
 	log.Info(fmt.Sprintf("GetTimeseriesChannels called %s - %s", req.DatasetId, req.PackageId))
+
+	asset, err := s.resolveZarrAsset(ctx, req.DatasetId, req.PackageId,
+		req.Refresh)
+	if err != nil {
+		return nil, err
+	}
+	if asset != nil {
+		// A zarr asset never falls back to the legacy API.
+		channels, err := s.TimeseriesZarrService().Channels(ctx, asset,
+			req.IncludeEvents)
+		if err != nil {
+			return nil, err
+		}
+		return &api.GetTimeseriesChannelsResponse{
+			Channel: channels,
+			Source:  timeseriesSourceZarr,
+		}, nil
+	}
+
 	channels, err := s.TimeseriesService().GetChannelsForPackage(ctx, req.DatasetId, req.PackageId, req.Refresh)
 	if err != nil {
 		return nil, err
@@ -28,12 +69,17 @@ func (s *agentServer) GetTimeseriesChannels(ctx context.Context, req *api.GetTim
 			EndTime:   uint64(channel.End),
 			Unit:      channel.Unit,
 			Rate:      float32(channel.Rate),
+			Kind:      "continuous",
+			RateHz:    channel.Rate,
 		}
 
 		response = append(response, &ch)
 	}
 
-	return &api.GetTimeseriesChannelsResponse{Channel: response}, nil
+	return &api.GetTimeseriesChannelsResponse{
+		Channel: response,
+		Source:  timeseriesSourceLegacy,
+	}, nil
 }
 
 func (s *agentServer) GetTimeseriesRangeForChannels(req *api.GetTimeseriesRangeRequest, stream api.Agent_GetTimeseriesRangeForChannelsServer) error {

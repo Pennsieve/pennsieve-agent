@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	api "github.com/pennsieve/pennsieve-agent/v2/api/v1"
 	"github.com/pennsieve/pennsieve-agent/v2/pkg/store"
 	"github.com/pennsieve/pennsieve-agent/v2/pkg/zarrasset"
 	"github.com/pennsieve/pennsieve-go/pkg/pennsieve"
@@ -48,24 +49,24 @@ type ZarrAsset struct {
 	Signing *viewerassets.CloudFrontSigning
 }
 
-// bundleView is an open bundle of one asset.
-type bundleView struct {
-	asset  *ZarrAsset
-	bundle *tszarr.Bundle
-}
-
 // TimeseriesZarrService finds the timeseries-zarr asset of a package and
 // opens it.
 type TimeseriesZarrService interface {
 	// Resolve returns the ready timeseries-zarr asset of the package. It
 	// returns nil, nil when the package has none, or when the asset
 	// lookup fails for any reason but a canceled or expired ctx: the
-	// package is then served from the legacy time series API.
+	// package is then served from the legacy time series API. A true
+	// refresh skips the memo for this call and stores the new finding.
 	Resolve(ctx context.Context, datasetID, packageID string,
-	) (*ZarrAsset, error)
+		refresh bool) (*ZarrAsset, error)
 	// Open returns the open bundle of the asset. A failure is a gRPC
 	// status error.
 	Open(ctx context.Context, asset *ZarrAsset) (*bundleView, error)
+	// Channels lists the channels of the asset: the continuous ones, and
+	// the event ones when includeEvents is set. It opens the bundle. A
+	// failure is a gRPC status error.
+	Channels(ctx context.Context, asset *ZarrAsset, includeEvents bool,
+	) ([]*api.TimeseriesChannel, error)
 	// ResetCache drops the cached data of one package, or of every
 	// package when all is set.
 	ResetCache(ctx context.Context, packageID string, all bool) error
@@ -115,12 +116,12 @@ func zarrMemoKey(datasetID, packageID string) string {
 }
 
 func (s *timeseriesZarrService) Resolve(ctx context.Context,
-	datasetID, packageID string) (*ZarrAsset, error) {
+	datasetID, packageID string, refresh bool) (*ZarrAsset, error) {
 	key := zarrMemoKey(datasetID, packageID)
 	s.mu.Lock()
 	e, ok := s.memo[key]
 	s.mu.Unlock()
-	if ok && s.now().Before(e.until) {
+	if ok && !refresh && s.now().Before(e.until) {
 		return e.asset, nil
 	}
 	if s.pkgs == nil {
@@ -284,7 +285,7 @@ func (s *timeseriesZarrService) Open(ctx context.Context, asset *ZarrAsset,
 	if v := s.touch(asset.ID); v != nil {
 		return v, nil
 	}
-	v := &bundleView{asset: asset, bundle: bundle}
+	v := newBundleView(asset, bundle)
 	s.views = append(s.views, v)
 	if len(s.views) > zarrMaxViews {
 		s.views[0] = nil

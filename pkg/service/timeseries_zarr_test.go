@@ -202,7 +202,7 @@ func TestZarrResolve_Selection(t *testing.T) {
 	sg := f.signing(time.Hour)
 	f.pkgs.set(listOf(sg, wrongType, created, noURL, first, second), nil)
 
-	got, err := f.svc.Resolve(context.Background(), "D1", "P1")
+	got, err := f.svc.Resolve(context.Background(), "D1", "P1", false)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, &ZarrAsset{
@@ -217,16 +217,16 @@ func TestZarrResolve_NoneSelected(t *testing.T) {
 	wrongType.AssetType = "figure"
 	f.pkgs.set(listOf(nil, wrongType), nil)
 
-	got, err := f.svc.Resolve(context.Background(), "D1", "P1")
+	got, err := f.svc.Resolve(context.Background(), "D1", "P1", false)
 	require.NoError(t, err)
 	assert.Nil(t, got)
 
 	// The finding is memoized for 5 minutes.
-	_, err = f.svc.Resolve(context.Background(), "D1", "P1")
+	_, err = f.svc.Resolve(context.Background(), "D1", "P1", false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, f.pkgs.ListCalls())
 	f.clock.Advance(5 * time.Minute)
-	_, err = f.svc.Resolve(context.Background(), "D1", "P1")
+	_, err = f.svc.Resolve(context.Background(), "D1", "P1", false)
 	require.NoError(t, err)
 	assert.Equal(t, 2, f.pkgs.ListCalls())
 }
@@ -237,22 +237,51 @@ func TestZarrResolve_MemoUntilSigningMargin(t *testing.T) {
 		readyAsset("a1", "https://x/a1", "c1")), nil)
 	ctx := context.Background()
 
-	first, err := f.svc.Resolve(ctx, "D1", "P1")
+	first, err := f.svc.Resolve(ctx, "D1", "P1", false)
 	require.NoError(t, err)
-	second, err := f.svc.Resolve(ctx, "D1", "P1")
+	second, err := f.svc.Resolve(ctx, "D1", "P1", false)
 	require.NoError(t, err)
 	assert.Same(t, first, second)
 	assert.Equal(t, 1, f.pkgs.ListCalls())
 
 	f.clock.Advance(54 * time.Minute)
-	_, err = f.svc.Resolve(ctx, "D1", "P1")
+	_, err = f.svc.Resolve(ctx, "D1", "P1", false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, f.pkgs.ListCalls(), "still before expiry - 5m")
 
 	f.clock.Advance(time.Minute)
-	_, err = f.svc.Resolve(ctx, "D1", "P1")
+	_, err = f.svc.Resolve(ctx, "D1", "P1", false)
 	require.NoError(t, err)
 	assert.Equal(t, 2, f.pkgs.ListCalls(), "at expiry - 5m")
+}
+
+func TestZarrResolve_RefreshSkipsMemoAndStoresResult(t *testing.T) {
+	f := newZarrFixture(t)
+	f.pkgs.set(listOf(nil, readyAsset("a1", "https://x/a1", "c1")), nil)
+	ctx := context.Background()
+
+	first, err := f.svc.Resolve(ctx, "D1", "P1", false)
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	assert.Equal(t, 1, f.pkgs.ListCalls())
+
+	// The package loses its asset. The memo hides it until refresh.
+	f.pkgs.set(listOf(nil), nil)
+	got, err := f.svc.Resolve(ctx, "D1", "P1", false)
+	require.NoError(t, err)
+	assert.Same(t, first, got)
+	assert.Equal(t, 1, f.pkgs.ListCalls())
+
+	got, err = f.svc.Resolve(ctx, "D1", "P1", true)
+	require.NoError(t, err)
+	assert.Nil(t, got)
+	assert.Equal(t, 2, f.pkgs.ListCalls())
+
+	// The refreshed finding is the new memo.
+	got, err = f.svc.Resolve(ctx, "D1", "P1", false)
+	require.NoError(t, err)
+	assert.Nil(t, got)
+	assert.Equal(t, 2, f.pkgs.ListCalls())
 }
 
 func TestZarrResolve_SigningInsideMarginIsNotMemoized(t *testing.T) {
@@ -260,7 +289,7 @@ func TestZarrResolve_SigningInsideMarginIsNotMemoized(t *testing.T) {
 	f.pkgs.set(listOf(f.signing(4*time.Minute),
 		readyAsset("a1", "https://x/a1", "c1")), nil)
 	for i := 0; i < 2; i++ {
-		got, err := f.svc.Resolve(context.Background(), "D1", "P1")
+		got, err := f.svc.Resolve(context.Background(), "D1", "P1", false)
 		require.NoError(t, err)
 		require.NotNil(t, got)
 	}
@@ -272,14 +301,14 @@ func TestZarrResolve_UnsignedMemo5Minutes(t *testing.T) {
 	f.pkgs.set(listOf(nil, readyAsset("a1", "https://x/a1", "c1")), nil)
 	ctx := context.Background()
 
-	got, err := f.svc.Resolve(ctx, "D1", "P1")
+	got, err := f.svc.Resolve(ctx, "D1", "P1", false)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Nil(t, got.Signing)
-	_, _ = f.svc.Resolve(ctx, "D1", "P1")
+	_, _ = f.svc.Resolve(ctx, "D1", "P1", false)
 	assert.Equal(t, 1, f.pkgs.ListCalls())
 	f.clock.Advance(5 * time.Minute)
-	_, _ = f.svc.Resolve(ctx, "D1", "P1")
+	_, _ = f.svc.Resolve(ctx, "D1", "P1", false)
 	assert.Equal(t, 2, f.pkgs.ListCalls())
 }
 
@@ -288,10 +317,10 @@ func TestZarrResolve_APIErrorIsLegacyAndNotMemoized(t *testing.T) {
 	f.pkgs.set(nil, errors.New("503 service unavailable"))
 	ctx := context.Background()
 
-	got, err := f.svc.Resolve(ctx, "D1", "P1")
+	got, err := f.svc.Resolve(ctx, "D1", "P1", false)
 	require.NoError(t, err)
 	assert.Nil(t, got)
-	got, err = f.svc.Resolve(ctx, "D1", "P1")
+	got, err = f.svc.Resolve(ctx, "D1", "P1", false)
 	require.NoError(t, err)
 	assert.Nil(t, got)
 	assert.Equal(t, 2, f.pkgs.ListCalls())
@@ -303,21 +332,21 @@ func TestZarrResolve_CanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	got, err := f.svc.Resolve(ctx, "D1", "P1")
+	got, err := f.svc.Resolve(ctx, "D1", "P1", false)
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, got)
 
 	ctx, cancel = context.WithTimeout(context.Background(), time.Nanosecond)
 	defer cancel()
 	<-ctx.Done()
-	_, err = f.svc.Resolve(ctx, "D1", "P1")
+	_, err = f.svc.Resolve(ctx, "D1", "P1", false)
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestZarrResolve_NilPackageServiceIsLegacy(t *testing.T) {
 	st := newFakeZarrStore()
 	svc := newTimeseriesZarrService(st, nil, t.TempDir(), time.Now)
-	got, err := svc.Resolve(context.Background(), "D1", "P1")
+	got, err := svc.Resolve(context.Background(), "D1", "P1", false)
 	require.NoError(t, err)
 	assert.Nil(t, got)
 }
@@ -350,7 +379,7 @@ func TestZarrResolve_InvalidatesOtherAsset(t *testing.T) {
 	f.seedRow(t, "other", "P2", "c0")
 	f.pkgs.set(listOf(nil, readyAsset("new", "https://x/new", "c1")), nil)
 
-	_, err := f.svc.Resolve(context.Background(), "D1", "P1")
+	_, err := f.svc.Resolve(context.Background(), "D1", "P1", false)
 	require.NoError(t, err)
 
 	assert.NoDirExists(t, oldDir)
@@ -374,7 +403,7 @@ func TestZarrResolve_InvalidatesChangedCreatedAt(t *testing.T) {
 	f.seedRow(t, "a1", "P1", "c0")
 	f.pkgs.set(listOf(nil, readyAsset("a1", "https://x/a1", "c1")), nil)
 
-	_, err := f.svc.Resolve(context.Background(), "D1", "P1")
+	_, err := f.svc.Resolve(context.Background(), "D1", "P1", false)
 	require.NoError(t, err)
 
 	assert.NoDirExists(t, dir)
@@ -389,7 +418,7 @@ func TestZarrResolve_KeepsUnchangedAsset(t *testing.T) {
 	f.seedRow(t, "a1", "P1", "c1")
 	f.pkgs.set(listOf(nil, readyAsset("a1", "https://x/a1", "c1")), nil)
 
-	_, err := f.svc.Resolve(context.Background(), "D1", "P1")
+	_, err := f.svc.Resolve(context.Background(), "D1", "P1", false)
 	require.NoError(t, err)
 
 	assert.DirExists(t, dir)
@@ -404,7 +433,7 @@ func TestZarrResolve_NoAssetDropsEveryRow(t *testing.T) {
 	f.seedRow(t, "a1", "P1", "c1")
 	f.pkgs.set(listOf(nil), nil)
 
-	got, err := f.svc.Resolve(context.Background(), "D1", "P1")
+	got, err := f.svc.Resolve(context.Background(), "D1", "P1", false)
 	require.NoError(t, err)
 	assert.Nil(t, got)
 	assert.NoDirExists(t, dir)
@@ -631,10 +660,10 @@ func TestZarrResetCache_ThenResolveAsksAgain(t *testing.T) {
 	f := newZarrFixture(t)
 	f.pkgs.set(listOf(nil, readyAsset("a1", "https://x/a1", "c1")), nil)
 	ctx := context.Background()
-	_, err := f.svc.Resolve(ctx, "D1", "P1")
+	_, err := f.svc.Resolve(ctx, "D1", "P1", false)
 	require.NoError(t, err)
 	require.NoError(t, f.svc.ResetCache(ctx, "P1", false))
-	_, err = f.svc.Resolve(ctx, "D1", "P1")
+	_, err = f.svc.Resolve(ctx, "D1", "P1", false)
 	require.NoError(t, err)
 	assert.Equal(t, 2, f.pkgs.ListCalls())
 }
@@ -646,7 +675,7 @@ func TestZarrResolve_InvalidationDropsOpenView(t *testing.T) {
 	require.Equal(t, []string{"old"}, f.viewIDs())
 	f.pkgs.set(listOf(nil, readyAsset("new", "https://x/new", "c1")), nil)
 
-	_, err := f.svc.Resolve(context.Background(), "D1", "P1")
+	_, err := f.svc.Resolve(context.Background(), "D1", "P1", false)
 	require.NoError(t, err)
 	assert.Empty(t, f.viewIDs())
 }
