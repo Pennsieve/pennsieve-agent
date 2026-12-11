@@ -8,6 +8,7 @@ import (
 	"github.com/pennsieve/pennsieve-agent/v2/pkg/models"
 	"github.com/pennsieve/pennsieve-agent/v2/pkg/service"
 	log "github.com/sirupsen/logrus"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"slices"
 	"sync"
@@ -194,6 +195,29 @@ func legacyRangeWindow(req *api.GetTimeseriesRangeRequest,
 		}
 	}
 	return pick(req.StartUs, req.StartTime), pick(req.EndUs, req.EndTime)
+}
+
+// GetTimeseriesEvents streams the events of the event channels of a package.
+// Only a timeseries-zarr asset holds event channels, so a package without
+// one fails.
+func (s *agentServer) GetTimeseriesEvents(
+	req *api.GetTimeseriesEventsRequest,
+	stream api.Agent_GetTimeseriesEventsServer) error {
+
+	log.Info("GetTimeseriesEvents called - ", req.DatasetId, req.PackageId)
+
+	asset, err := s.resolveZarrAsset(stream.Context(), req.DatasetId,
+		req.PackageId, false)
+	if err != nil {
+		return err
+	}
+	if asset == nil {
+		return status.Errorf(codes.FailedPrecondition,
+			"package %s has no ready timeseries-zarr viewer asset; "+
+				"event channels need one", req.PackageId)
+	}
+	return s.TimeseriesZarrService().StreamEvents(stream.Context(), asset,
+		req, stream.Send)
 }
 
 func (s *agentServer) ResetCache(ctx context.Context, req *api.ResetCacheRequest) (*api.SimpleStatusResponse, error) {

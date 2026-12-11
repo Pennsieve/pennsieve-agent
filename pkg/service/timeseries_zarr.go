@@ -76,6 +76,15 @@ type TimeseriesZarrService interface {
 	StreamRange(ctx context.Context, asset *ZarrAsset,
 		req *api.GetTimeseriesRangeRequest,
 		send func(*api.GetTimeseriesRangeResponse) error) error
+	// StreamEvents sends the events of the event channels and the window
+	// of the request: an EventChannelInfo message for every channel, and
+	// then the events in batches. An id that names no event channel gets
+	// an error message, and the others go on. It opens the bundle. A
+	// failure is a gRPC status error, and so is the error of send, which
+	// ends the stream. A canceled ctx stops the reads.
+	StreamEvents(ctx context.Context, asset *ZarrAsset,
+		req *api.GetTimeseriesEventsRequest,
+		send func(*api.GetTimeseriesEventsResponse) error) error
 	// ResetCache drops the cached data of one package, or of every
 	// package when all is set.
 	ResetCache(ctx context.Context, packageID string, all bool) error
