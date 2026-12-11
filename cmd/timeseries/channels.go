@@ -35,6 +35,12 @@ var ChannelsCmd = &cobra.Command{
 			return
 		}
 
+		includeEvents, err := cmd.Flags().GetBool("events")
+		if err != nil {
+			log.Printf("Error: Cannot get flag \"events\": %s", err)
+			return
+		}
+
 		// Getting the active dataset
 		db, _ := config.InitializeDB()
 		userSettingsStore := store.NewUserSettingsStore(db)
@@ -56,16 +62,17 @@ var ChannelsCmd = &cobra.Command{
 		client := api.NewAgentClient(conn)
 
 		response, err := client.GetTimeseriesChannels(context.Background(), &api.GetTimeseriesChannelsRequest{
-			DatasetId: s.UseDatasetId,
-			PackageId: package_id,
-			Refresh:   doRefresh,
+			DatasetId:     s.UseDatasetId,
+			PackageId:     package_id,
+			Refresh:       doRefresh,
+			IncludeEvents: includeEvents,
 		})
 		if err != nil {
 			log.Println("Error retrieving channels: ", err)
 			return
 		}
 
-		PrettyPrintList(response.Channel, package_id)
+		PrettyPrintList(response.Channel, package_id, response.Source)
 
 	},
 }
@@ -73,15 +80,37 @@ var ChannelsCmd = &cobra.Command{
 func init() {
 	ChannelsCmd.Flags().BoolP("refresh_cache", "r",
 		false, "Should refresh cache of channels")
+	ChannelsCmd.Flags().Bool("events", false,
+		"Also list event channels (timeseries-zarr packages only)")
 }
 
-func PrettyPrintList(ch []*api.TimeseriesChannel, pkg string) {
+// channelsTitle is the table title. The source is the same for every
+// row, so it goes here instead of in a column.
+func channelsTitle(pkg, source string) string {
+	if source == "" {
+		return fmt.Sprintf("Channels - %s", pkg)
+	}
+	return fmt.Sprintf("Channels - %s (source: %s)", pkg, source)
+}
+
+// channelKind returns the kind to show. Agents that predate the kind
+// field leave it empty, and every channel they list is continuous.
+func channelKind(kind string) string {
+	if kind == "" {
+		return "continuous"
+	}
+	return kind
+}
+
+func PrettyPrintList(ch []*api.TimeseriesChannel, pkg, source string) {
 	t := table.NewWriter()
 	t.SetOutputMirror(os.Stdout)
-	t.SetTitle(fmt.Sprintf("Channels - %s", pkg))
-	t.AppendHeader(table.Row{"NAME", "RATE", "UNIT", "NODE ID", "START TIME", "END TIME"})
+	t.SetTitle(channelsTitle(pkg, source))
+	t.AppendHeader(table.Row{"NAME", "KIND", "RATE", "UNIT", "NODE ID",
+		"START TIME", "END TIME"})
 	for _, d := range ch {
-		t.AppendRow([]interface{}{d.Name, d.Rate, d.Unit, d.Id, d.StartTime, d.EndTime})
+		t.AppendRow([]interface{}{d.Name, channelKind(d.Kind), d.Rate,
+			d.Unit, d.Id, d.StartTime, d.EndTime})
 	}
 
 	t.Render()
