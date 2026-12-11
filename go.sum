@@ -96,10 +96,10 @@ github.com/mitchellh/mapstructure v1.5.0 h1:jeMsZIYE/09sWLaz43PL7Gy6RuMjD2eJVyua
 github.com/mitchellh/mapstructure v1.5.0/go.mod h1:bFUtVrKA4DC2yAKiSyO/QUcy7e+RRV2QTWOzhPopBRo=
 github.com/pelletier/go-toml/v2 v2.2.2 h1:aYUidT7k73Pcl9nb2gScu7NSrKCSHIDE89b3+6Wq+LM=
 github.com/pelletier/go-toml/v2 v2.2.2/go.mod h1:1t835xjRzz80PqgE6HHgN2JOsmgYu/h4qDAS4n929Rs=
-github.com/pennsieve/pennsieve-go v1.9.2 h1:BRXlDuIDl9JlkG8FMRzD00DRZ5CmbGCPvbyHq9oKSFc=
-github.com/pennsieve/pennsieve-go v1.9.2/go.mod h1:BxWfnVyJ/6a4gUAB2NibgBpvmcEc50R7PeUX/sJfwQE=
-github.com/pennsieve/pennsieve-go-core v1.18.0 h1:Bjh3YeCi59fwAGM/uAFjznWbtPtqN6sg67s3qiV2CpA=
-github.com/pennsieve/pennsieve-go-core v1.18.0/go.mod h1:CmufE7ldm2RcRX4+HA9M43SAzutjdgwwbh2RXkeJ4oU=
+github.com/pennsieve/pennsieve-go v1.11.0 h1:wo7lFg1fqRyoFwLWfcm+dzrCx6MRQvWDI0rSsGF7JXI=
+github.com/pennsieve/pennsieve-go v1.11.0/go.mod h1:WHd8WX2/B9VXcdmyTg49vXm8SZFa62cwitEnjKGjEUA=
+github.com/pennsieve/pennsieve-go-core v1.21.0 h1:PMMQgDnt/pj+TaJ8ouZBqYMnZ9PqBkZXah3Bai+MWnU=
+github.com/pennsieve/pennsieve-go-core v1.21.0/go.mod h1:CmufE7ldm2RcRX4+HA9M43SAzutjdgwwbh2RXkeJ4oU=
 github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
