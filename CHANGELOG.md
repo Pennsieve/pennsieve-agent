@@ -1,3 +1,19 @@
+**Unreleased**
+- Serve timeseries channels, samples and events from `timeseries-zarr`
+  viewer assets, so packages that only have one can be read. Other
+  packages use the timeseries API as before
+- New `GetTimeseriesEvents` call and `pennsieve timeseries events`
+  command for event channels
+- Channels have a `kind` and an exact `rate_hz`, and
+  `GetTimeseriesChannels` says its `source`
+- `GetTimeseriesRangeForChannels` takes `start_us` and `end_us` in
+  microseconds
+- `pennsieve timeseries channels` shows the kind and source, and has an
+  `--events` flag
+- Fix `pennsieve timeseries get` for channel ids shorter than 8
+  characters, for reads that take longer than 10 seconds, and for errors
+  while streaming
+
 **1.2.9**
 - Fix to enable setting a dataset for use when agent is configured with ENV vars
 - Checking that agent runs when starting in daemon mode

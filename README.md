@@ -148,6 +148,77 @@ AWS accounts are connected, updated and disconnected in the Pennsieve app, under
 
 The agent's `pennsieve account register`, `update-role` and `deregister` are retired: they print where to do this in the app and exit with an error. Older agents wrote `~/.pennsieve/TRUST_POLICY_*.json` and `PERMISSION_POLICY_*.json`; they're no longer used and can be deleted.
 
+## Timeseries
+
+The agent serves timeseries packages to the Python client and to the
+`pennsieve timeseries` commands over its gRPC API.
+
+### Where the data comes from
+
+The agent looks up the package's viewer assets and remembers the answer
+for a while: until shortly before the asset's signature expires (about
+55 minutes), or for 5 minutes when the asset is unsigned or there is none.
+If one is a ready `timeseries-zarr` asset, the agent reads the channels,
+samples and events straight from that bundle. If the package gets a
+new asset, the cached data of the old one is dropped. A package with no
+such asset is served from the timeseries API, as before. The reply to
+`GetTimeseriesChannels` has a `source` field that says which one was
+used: `timeseries-zarr` or `timeseries`.
+
+A package that has just gained a `timeseries-zarr` asset can keep
+reporting `source = timeseries` until the remembered answer runs out.
+Set `refresh` on `GetTimeseriesChannels` or
+`GetTimeseriesRangeForChannels` (`-r` on `pennsieve timeseries channels`)
+to check again right away.
+
+Once the agent has chosen the bundle, a failure is reported as an error.
+It does not fall back to the timeseries API. The bundle is cached under
+`~/.pennsieve/timeseries-zarr`. `pennsieve timeseries reset` clears the
+cache of a package, or of every package.
+
+### Channels and samples
+
+Every channel has a `kind` (`continuous` or `event`) and a `rate_hz`, the
+exact sampling rate. The float32 `rate` is still there for older clients.
+Event channels are only listed when `include_events` is set.
+
+`GetTimeseriesRangeForChannels` takes the window as `start_us` and
+`end_us`, in whole microseconds. They win over the float `start_time` and
+`end_time` when set. With `relative_time` they count from the start of the
+earliest channel asked for.
+
+The `start` and `end` of each data message are the absolute times, in
+microseconds, of the first and the last sample in `data`. A channel with
+gaps in its recording sends each run of samples as its own sequence of
+messages and sends nothing for a gap. NaN samples inside a run stay in
+`data`.
+
+### Events
+
+Event channels hold things like spikes and annotations. Read them with
+`GetTimeseriesEvents`. The agent sends one `EventChannelInfo` per channel,
+then batches of events with their times, and the durations, labels,
+values, text, channel sets and waveforms that the channel has. Waveforms
+are only sent when `include_waveforms` is set. Packages without a
+`timeseries-zarr` asset have no events, and the call fails.
+
+### Command line
+
+```shell
+# List the channels. --events adds the event channels.
+pennsieve timeseries channels <package-id> [--events]
+
+# Write one channel to a CSV file.
+pennsieve timeseries get <package-id> <channel-id> <start_us> <end_us>
+
+# Write the events to a CSV file, and the waveforms to a second one.
+pennsieve timeseries events <package-id> [start_us] [end_us] [--waveforms]
+```
+
+Use `-r` with `get` to give the window in seconds from the start of the
+channel. Both `get` and `events` stop after 10 minutes, or after the time
+you give with `--timeout`.
+
 ## Logging
 We are using the [logrus](https://github.com/sirupsen/logrus) library for logging.
 
