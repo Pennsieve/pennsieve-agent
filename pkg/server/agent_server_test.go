@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	pb "github.com/pennsieve/pennsieve-agent/v2/api/v1"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/suite"
@@ -27,10 +28,15 @@ func (s *GRPCTestSuite) SetupTest() {
 
 	s.grpcServer = grpc.NewServer()
 	pb.RegisterAgentServer(s.grpcServer, s.testServer)
+	srv, lis := s.grpcServer, s.listener
 	go func() {
-		err := s.grpcServer.Serve(s.listener)
-		if err != nil {
-			s.FailNow("error starting GRPC server: ", err)
+		// A test can end before Serve starts, and then Serve returns
+		// ErrServerStopped. Failing the test from here would run after
+		// it ended, so only a real error is logged; the calls of the
+		// test fail on their own when the server is not serving.
+		err := srv.Serve(lis)
+		if err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+			logrus.Error("error starting GRPC server: ", err)
 		}
 	}()
 
@@ -47,8 +53,9 @@ func (s *GRPCTestSuite) SetupTest() {
 }
 
 func (s *GRPCTestSuite) TearDownTest() {
-	err := s.listener.Close()
+	// Stop first: Serve then returns nil instead of a listener error.
 	s.grpcServer.Stop()
+	err := s.listener.Close()
 	s.ServerTestSuite.TearDownTest()
 	s.NoError(err)
 }
