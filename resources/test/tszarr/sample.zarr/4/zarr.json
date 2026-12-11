@@ -1,0 +1,19 @@
+{
+  "attributes": {
+    "tsz": {
+      "kind": "event",
+      "name": "Unit A",
+      "id": "unitA",
+      "label_names": [
+        "u0",
+        "u1",
+        "u2"
+      ],
+      "provenance": {
+        "software": "generate-test-bundle.py"
+      }
+    }
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}
