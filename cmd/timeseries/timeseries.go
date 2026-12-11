@@ -18,5 +18,6 @@ var TimeseriesCmd = &cobra.Command{
 func init() {
 	TimeseriesCmd.AddCommand(ChannelsCmd)
 	TimeseriesCmd.AddCommand(getCmd)
+	TimeseriesCmd.AddCommand(eventsCmd)
 	TimeseriesCmd.AddCommand(resetCmd)
 }
