@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.24-alpine3.20
+FROM golang:1.27-alpine3.23
 WORKDIR /go/src/github.com/pennsieve/pennsieve-agent/
 COPY go.mod .
 COPY go.sum .
