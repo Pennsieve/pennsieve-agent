@@ -86,7 +86,7 @@ func newSigner(get AssetGetter, datasetID, assetID string,
 func (s *Signer) set(sg *viewerassets.CloudFrontSigning) {
 	s.signing = sg
 	s.renewedAt = s.now()
-	s.expiry, s.hasExpiry = signingExpiry(sg)
+	s.expiry, s.hasExpiry = SigningExpiry(sg)
 }
 
 // Query returns the signing parameters to add to a request. It renews the
@@ -154,10 +154,10 @@ func (s *Signer) renew(ctx context.Context) error {
 	return nil
 }
 
-// signingExpiry returns when a signing expires. It reads the policy, and
+// SigningExpiry returns when a signing expires. It reads the policy, and
 // falls back to PolicyInfo.ExpiresAt when the policy does not decode. It
 // reports false when neither gives a time.
-func signingExpiry(sg *viewerassets.CloudFrontSigning) (time.Time, bool) {
+func SigningExpiry(sg *viewerassets.CloudFrontSigning) (time.Time, bool) {
 	if sg == nil {
 		return time.Time{}, false
 	}
