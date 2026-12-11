@@ -63,6 +63,7 @@ type AgentClient interface {
 	// Timeseries Endpoints
 	GetTimeseriesChannels(ctx context.Context, in *GetTimeseriesChannelsRequest, opts ...grpc.CallOption) (*GetTimeseriesChannelsResponse, error)
 	GetTimeseriesRangeForChannels(ctx context.Context, in *GetTimeseriesRangeRequest, opts ...grpc.CallOption) (Agent_GetTimeseriesRangeForChannelsClient, error)
+	GetTimeseriesEvents(ctx context.Context, in *GetTimeseriesEventsRequest, opts ...grpc.CallOption) (Agent_GetTimeseriesEventsClient, error)
 	ResetCache(ctx context.Context, in *ResetCacheRequest, opts ...grpc.CallOption) (*SimpleStatusResponse, error)
 }
 
@@ -408,6 +409,38 @@ func (x *agentGetTimeseriesRangeForChannelsClient) Recv() (*GetTimeseriesRangeRe
 	return m, nil
 }
 
+func (c *agentClient) GetTimeseriesEvents(ctx context.Context, in *GetTimeseriesEventsRequest, opts ...grpc.CallOption) (Agent_GetTimeseriesEventsClient, error) {
+	stream, err := c.cc.NewStream(ctx, &Agent_ServiceDesc.Streams[2], "/v1.Agent/GetTimeseriesEvents", opts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &agentGetTimeseriesEventsClient{stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+type Agent_GetTimeseriesEventsClient interface {
+	Recv() (*GetTimeseriesEventsResponse, error)
+	grpc.ClientStream
+}
+
+type agentGetTimeseriesEventsClient struct {
+	grpc.ClientStream
+}
+
+func (x *agentGetTimeseriesEventsClient) Recv() (*GetTimeseriesEventsResponse, error) {
+	m := new(GetTimeseriesEventsResponse)
+	if err := x.ClientStream.RecvMsg(m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
 func (c *agentClient) ResetCache(ctx context.Context, in *ResetCacheRequest, opts ...grpc.CallOption) (*SimpleStatusResponse, error) {
 	out := new(SimpleStatusResponse)
 	err := c.cc.Invoke(ctx, "/v1.Agent/ResetCache", in, out, opts...)
@@ -462,6 +495,7 @@ type AgentServer interface {
 	// Timeseries Endpoints
 	GetTimeseriesChannels(context.Context, *GetTimeseriesChannelsRequest) (*GetTimeseriesChannelsResponse, error)
 	GetTimeseriesRangeForChannels(*GetTimeseriesRangeRequest, Agent_GetTimeseriesRangeForChannelsServer) error
+	GetTimeseriesEvents(*GetTimeseriesEventsRequest, Agent_GetTimeseriesEventsServer) error
 	ResetCache(context.Context, *ResetCacheRequest) (*SimpleStatusResponse, error)
 	mustEmbedUnimplementedAgentServer()
 }
@@ -565,6 +599,9 @@ func (UnimplementedAgentServer) GetTimeseriesChannels(context.Context, *GetTimes
 }
 func (UnimplementedAgentServer) GetTimeseriesRangeForChannels(*GetTimeseriesRangeRequest, Agent_GetTimeseriesRangeForChannelsServer) error {
 	return status.Errorf(codes.Unimplemented, "method GetTimeseriesRangeForChannels not implemented")
+}
+func (UnimplementedAgentServer) GetTimeseriesEvents(*GetTimeseriesEventsRequest, Agent_GetTimeseriesEventsServer) error {
+	return status.Errorf(codes.Unimplemented, "method GetTimeseriesEvents not implemented")
 }
 func (UnimplementedAgentServer) ResetCache(context.Context, *ResetCacheRequest) (*SimpleStatusResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResetCache not implemented")
@@ -1164,6 +1201,27 @@ func (x *agentGetTimeseriesRangeForChannelsServer) Send(m *GetTimeseriesRangeRes
 	return x.ServerStream.SendMsg(m)
 }
 
+func _Agent_GetTimeseriesEvents_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(GetTimeseriesEventsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(AgentServer).GetTimeseriesEvents(m, &agentGetTimeseriesEventsServer{stream})
+}
+
+type Agent_GetTimeseriesEventsServer interface {
+	Send(*GetTimeseriesEventsResponse) error
+	grpc.ServerStream
+}
+
+type agentGetTimeseriesEventsServer struct {
+	grpc.ServerStream
+}
+
+func (x *agentGetTimeseriesEventsServer) Send(m *GetTimeseriesEventsResponse) error {
+	return x.ServerStream.SendMsg(m)
+}
+
 func _Agent_ResetCache_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ResetCacheRequest)
 	if err := dec(in); err != nil {
@@ -1323,6 +1381,11 @@ var Agent_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "GetTimeseriesRangeForChannels",
 			Handler:       _Agent_GetTimeseriesRangeForChannels_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "GetTimeseriesEvents",
+			Handler:       _Agent_GetTimeseriesEvents_Handler,
 			ServerStreams: true,
 		},
 	},

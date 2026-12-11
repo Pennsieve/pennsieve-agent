@@ -54,6 +54,8 @@ service Agent {
 	// Timeseries Endpoints
 	rpc GetTimeseriesChannels(GetTimeseriesChannelsRequest) returns (GetTimeseriesChannelsResponse) {}
 	rpc GetTimeseriesRangeForChannels(GetTimeseriesRangeRequest) returns (stream GetTimeseriesRangeResponse) {}
+	rpc GetTimeseriesEvents(GetTimeseriesEventsRequest)
+		returns (stream GetTimeseriesEventsResponse) {}
 	rpc ResetCache(ResetCacheRequest) returns (SimpleStatusResponse) {}
 }
 
@@ -77,7 +79,8 @@ message GetTimeseriesChannelsRequest {
 	string dataset_id = 1;
 	string package_id = 2;
 	bool refresh = 3;
-
+	// Also list event channels (timeseries-zarr bundles only).
+	bool include_events = 4;
 }
 
 message TimeseriesChannel {
@@ -87,10 +90,16 @@ message TimeseriesChannel {
 	uint64 end_time = 4;
 	string unit = 5;
 	float rate = 6;
+	// "continuous" or "event".
+	string kind = 7;
+	// Exact sampling rate in Hz. `rate` is a float32. 0 for event channels.
+	double rate_hz = 8;
 }
 
 message GetTimeseriesChannelsResponse {
 	repeated TimeseriesChannel channel = 1;
+	// Where the channels came from: "timeseries" or "timeseries-zarr".
+	string source = 2;
 }
 
 message GetTimeseriesRangeRequest {
@@ -101,6 +110,11 @@ message GetTimeseriesRangeRequest {
 	float end_time = 5;
 	bool refresh = 6;
 	bool relative_time = 7;
+	// Absolute window in microseconds. When set, wins over the matching
+	// float field (start_time, end_time). With relative_time, the value
+	// is in microseconds from the start of the earliest requested channel.
+	optional int64 start_us = 8;
+	optional int64 end_us = 9;
 }
 
 message GetTimeseriesRangeResponse {
@@ -110,14 +124,21 @@ message GetTimeseriesRangeResponse {
 		string name = 2;
 		string unit = 3;
 		float rate = 4;
+		// Exact sampling rate in Hz. `rate` is a float32.
+		double rate_hz = 5;
 	}
 
 	message RangeData {
+		// Absolute time in microseconds of the first sample in `data`.
 		uint64 start = 1;
+		// Absolute time in microseconds of the last sample in `data`,
+		// not one period past it.
 		uint64 end = 2;
 		float rate = 3;
 		string channel_id = 4;
 		repeated float data = 5;
+		// Exact sampling rate in Hz. `rate` is a float32.
+		double rate_hz = 6;
 	}
 
 	enum MessageType {
@@ -139,6 +160,60 @@ message GetTimeseriesRangeResponse {
 	}
 }
 
+message GetTimeseriesEventsRequest {
+	string dataset_id = 1;
+	string package_id = 2;
+	// Event channel ids. Empty means every event channel.
+	repeated string channel_ids = 3;
+	// Absolute microseconds. Unset leaves the bound open.
+	optional int64 start_us = 4;
+	optional int64 end_us = 5;
+	bool include_waveforms = 6;
+}
+
+message EventChannelInfo {
+	string id = 1;
+	string name = 2;
+	string unit = 3;
+	repeated string label_names = 4;
+	bool has_durations = 5;
+	bool has_labels = 6;
+	bool has_values = 7;
+	bool has_text = 8;
+	bool has_channels = 9;
+	bool has_waveforms = 10;
+	double waveform_period_us = 11;
+	int32 waveform_event_sample = 12;
+	int32 waveform_points = 13;
+	int64 num_events = 14;
+}
+
+message EventChannelSet {
+	repeated string channel_ids = 1;
+}
+
+// Columns that the channel lacks are empty. Every other column has one
+// entry per event, in the same order as times_us.
+message EventBatch {
+	string channel_id = 1;
+	// Absolute microseconds.
+	repeated int64 times_us = 2;
+	repeated int64 durations_us = 3;
+	repeated uint32 labels = 4;
+	repeated float values = 5;
+	repeated string text = 6;
+	repeated EventChannelSet channels = 7;
+	// Row-major, times_us.length * waveform_points values.
+	repeated float waveforms = 8;
+}
+
+message GetTimeseriesEventsResponse {
+	oneof message_data {
+		EventChannelInfo channel = 1;
+		EventBatch events = 2;
+		GetTimeseriesRangeResponse.ErrorData error = 3;
+	}
+}
 
 message SubscribeResponse {
 	message EventResponse {
