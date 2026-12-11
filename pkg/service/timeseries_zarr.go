@@ -67,6 +67,15 @@ type TimeseriesZarrService interface {
 	// failure is a gRPC status error.
 	Channels(ctx context.Context, asset *ZarrAsset, includeEvents bool,
 	) ([]*api.TimeseriesChannel, error)
+	// StreamRange sends the samples of the channels and the window of the
+	// request: a CHANNEL_INFO message for every channel, and then
+	// RANGE_DATA messages. An id that names no continuous channel gets an
+	// ERROR message, and the others go on. It opens the bundle. A failure
+	// is a gRPC status error, and so is the error of send, which ends the
+	// stream. A canceled ctx stops the reads.
+	StreamRange(ctx context.Context, asset *ZarrAsset,
+		req *api.GetTimeseriesRangeRequest,
+		send func(*api.GetTimeseriesRangeResponse) error) error
 	// ResetCache drops the cached data of one package, or of every
 	// package when all is set.
 	ResetCache(ctx context.Context, packageID string, all bool) error

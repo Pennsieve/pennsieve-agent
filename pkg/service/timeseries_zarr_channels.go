@@ -111,7 +111,7 @@ func (v *bundleView) checkTimes(info tszarr.ChannelInfo, times ...int64,
 			return status.Errorf(codes.FailedPrecondition,
 				"timeseries-zarr asset %s: channel %s (%q) has an "+
 					"absolute time before 1970-01-01, which the "+
-					"channel list cannot report",
+					"API cannot report",
 				v.asset.ID, v.idOf(info.Index), info.Name)
 		}
 	}

@@ -86,6 +86,17 @@ func (s *agentServer) GetTimeseriesRangeForChannels(req *api.GetTimeseriesRangeR
 
 	log.Info("GetTimeseriesRangeForChannels called - ", req.DatasetId, req.PackageId, req.RelativeTime)
 
+	asset, err := s.resolveZarrAsset(stream.Context(), req.DatasetId,
+		req.PackageId, req.Refresh)
+	if err != nil {
+		return err
+	}
+	if asset != nil {
+		// A zarr asset never falls back to the legacy API.
+		return s.TimeseriesZarrService().StreamRange(stream.Context(),
+			asset, req, stream.Send)
+	}
+
 	rangeChannel := make(chan models.TsBlock, 15)
 	ctx := context.Background()
 
@@ -128,18 +139,10 @@ func (s *agentServer) GetTimeseriesRangeForChannels(req *api.GetTimeseriesRangeR
 		}
 	}
 
-	var useStartTime, useEndTime uint64
-
 	log.Debug("req time: ", req.StartTime, req.EndTime)
 
-	if req.RelativeTime {
-		useStartTime = uint64(req.StartTime*1000000) + uint64(minStartTime)
-		useEndTime = uint64(req.EndTime*1000000) + uint64(minStartTime)
-	} else {
-		useStartTime = uint64(req.StartTime)
-		useEndTime = uint64(req.EndTime)
+	useStartTime, useEndTime := legacyRangeWindow(req, minStartTime)
 
-	}
 	log.Debug("use time: ", useStartTime, useEndTime)
 
 	// Create WaitGroup: The waitgroup is canceled when all blocks are streamed to client
@@ -170,6 +173,27 @@ func (s *agentServer) GetTimeseriesRangeForChannels(req *api.GetTimeseriesRangeR
 	log.Debug("returning from function")
 
 	return nil
+}
+
+// legacyRangeWindow returns the window of the request for the legacy time
+// series API. start_us and end_us win over the float fields. With
+// relative_time, the float fields are seconds and the integer fields
+// microseconds, and both count from minStartTime.
+func legacyRangeWindow(req *api.GetTimeseriesRangeRequest,
+	minStartTime int) (start, end uint64) {
+	pick := func(us *int64, f float32) uint64 {
+		switch {
+		case us != nil && req.RelativeTime:
+			return uint64(*us) + uint64(minStartTime)
+		case us != nil:
+			return uint64(*us)
+		case req.RelativeTime:
+			return uint64(f*1000000) + uint64(minStartTime)
+		default:
+			return uint64(f)
+		}
+	}
+	return pick(req.StartUs, req.StartTime), pick(req.EndUs, req.EndTime)
 }
 
 func (s *agentServer) ResetCache(ctx context.Context, req *api.ResetCacheRequest) (*api.SimpleStatusResponse, error) {
